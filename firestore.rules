@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function admin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+    function owner(uid) { return admin() && request.auth.uid == uid; }
+    function validVisit(id) {
+      let d = request.resource.data;
+      return d.id == id && d.owner is string
+        && d.teacher is string && d.teacher.size() > 0 && d.teacher.size() <= 300
+        && d.subject is string && d.subject.size() > 0 && d.subject.size() <= 300
+        && d.className is string && d.className.size() > 0 && d.className.size() <= 30
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.topic is string && d.topic.size() > 0 && d.topic.size() <= 3000
+        && d.objective is string && d.objective.size() > 0 && d.objective.size() <= 12000
+        && d.goals is list && d.goals.size() > 0 && d.goals.size() <= 100
+        && d.scores is list && d.scores.size() == 10 && d.scores.hasOnly([0, 1, 2])
+        && d.notes is list && d.notes.size() == 10
+        && d.visitor is string && d.visitor.size() > 0 && d.visitor.size() <= 300
+        && d.position is string && d.position.size() > 0 && d.position.size() <= 300
+        && d.conclusion is string && d.conclusion.size() > 0 && d.conclusion.size() <= 30000
+        && d.recommendations is string && d.recommendations.size() > 0 && d.recommendations.size() <= 30000
+        && d.createdAt is string && d.updatedAt is string;
+    }
+    // Membership is granted only in the Firebase console or Admin SDK.
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+    match /visits/{id} {
+      allow read: if admin();
+      allow create: if admin() && validVisit(id) && request.resource.data.owner == request.auth.uid;
+      allow update: if admin() && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.createdAt == resource.data.createdAt && validVisit(id);
+      allow delete: if admin() && resource.data.owner == request.auth.uid;
+    }
+    match /settings/directories {
+      allow read: if admin();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['teachers','subjects','classes','goals','types','resources','teacherAssignments'])
+        && request.resource.data.teachers is list && request.resource.data.teachers.size() <= 300
+        && request.resource.data.subjects is list && request.resource.data.subjects.size() <= 200
+        && request.resource.data.classes is list && request.resource.data.classes.size() <= 100
+        && request.resource.data.goals is list && request.resource.data.goals.size() <= 150
+        && request.resource.data.types is list && request.resource.data.types.size() <= 100
+        && request.resource.data.resources is list && request.resource.data.resources.size() <= 100
+        && (!('teacherAssignments' in request.resource.data)
+            || (request.resource.data.teacherAssignments is map
+                && request.resource.data.teacherAssignments.size() <= 300));
+      allow delete: if false;
+    }
+    match /profiles/{uid} {
+      allow read, create, update, delete: if owner(uid);
+    }
+    match /drafts/{uid} {
+      allow read, create, update, delete: if owner(uid);
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

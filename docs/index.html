@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#153d46"><title>Журнал анализа уроков — Браславская гимназия</title><link rel="stylesheet" href="styles.css"></head>
+<body>
+<div id="login" class="auth-view" hidden>
+  <form id="loginForm" class="auth-card"><div class="brand-mark">ЖУ</div><div class="eyebrow">БРАСЛАВСКАЯ ГИМНАЗИЯ</div><h1>Журнал анализа уроков</h1><p>Вход для представителей администрации</p><label>Электронная почта<input name="email" type="email" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Войти</button><button id="resetPassword" type="button" class="ghost">Восстановить пароль</button><p id="loginStatus" role="status"></p></form>
+</div>
+<div id="app" hidden>
+<aside class="sidebar">
+  <div class="branding"><div class="brand-mark">ЖУ</div><div><strong>Журнал уроков</strong><span>Браславская гимназия</span></div></div>
+  <div class="nav-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+  <nav aria-label="Разделы"><button data-page="dashboard" class="active"><span class="nav-icon">▦</span>Обзор</button><button data-page="form"><span class="nav-icon">＋</span>Новая карта</button><button data-page="archive"><span class="nav-icon">▤</span>Архив посещений</button><button data-page="analytics"><span class="nav-icon">▥</span>Аналитика</button><button data-page="directories"><span class="nav-icon">☷</span>Справочники</button></nav>
+  <div class="sidebar-bottom"><div id="modeBadge" class="mode-badge"></div><button data-page="profile" class="profile-nav"><div class="avatar">А</div><div><strong id="profileName">Администратор</strong><span>Профиль</span></div></button><button id="logout" class="logout" hidden>Выйти</button></div>
+</aside>
+<div class="workspace"><header class="topbar"><button id="menu" class="secondary mobile-menu" aria-label="Меню">☰</button><div class="breadcrumb">Администрация <span>/</span> <strong id="breadcrumb"></strong></div><div class="top-right"><span id="connection" class="connection"></span><button class="primary" data-action="new">＋ Новая карта</button></div></header>
+<main id="main" tabindex="-1"></main></div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="modal"><div id="modalContent"></div></dialog>
+<section id="printView" aria-hidden="true"></section>
+<script src="config.js"></script><script src="data.js"></script><script src="template.js"></script><script src="export.js"></script><script type="module" src="app.js"></script>
+</body></html>
