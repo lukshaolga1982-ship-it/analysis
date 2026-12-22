@@ -1,4 +1,4 @@
-import {connectFirebase} from './firebase-service.js';
+import {connectFirebase} from './firebase-service.js?v=registration-1';
 const D=window.LESSON_DATA, $=sel=>document.querySelector(sel), $$=sel=>[...document.querySelectorAll(sel)];
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const localDay=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Minsk"});
@@ -42,10 +42,75 @@ function mergedRoster(dirs,raw){const r=validatedRoster(raw),next=normalizeDirec
 function loadDemo(){state.directories=normalizeDirectories(getLocal("directories",null),true);if(window.PRIVATE_ROSTER&&!getLocal("roster-v2-imported",false)){state.directories=mergedRoster(state.directories,window.PRIVATE_ROSTER);try{putLocal("directories",state.directories);putLocal("roster-v2-imported",true)}catch{}}state.profile=getLocal("profile",defaultProfile());state.visits=getLocal("visits",[]);const x=getLocal("draft",null);state.draft=x?.draft??fresh();state.editId=x?.editId??null;state.dirty=!!x;showApp()}
 function showApp(){ $("#login").hidden=true;$("#app").hidden=false;$("#modeBadge").textContent=mode==="demo"?"Демонстрация · данные в браузере":"Рабочий режим · Firebase";$("#logout").hidden=mode==="demo";$("#connection").textContent=mode==="demo"?"Локальный режим":"Общий журнал";$("#profileName").textContent=state.profile.name||user?.email||"Администратор";render()}
 function closeSession(){unsub.forEach(f=>f());unsub=[];clearTimeout(draftTimer);draftVersion++;state.visits=[];state.draft=null;state.editId=null;state.readOnly=false;state.dirty=false;state.profile=defaultProfile();state.directories=defaultDirs(false);$("#app").hidden=true;$("#login").hidden=false}
-async function init(){const c=window.FIREBASE_CONFIG||{};if(!c.apiKey||!c.projectId||!c.authDomain){loadDemo();return}mode="firebase";$("#login").hidden=false;$("#loginStatus").textContent="Подключение к Firebase…";try{api=await connectFirebase(c);$("#loginStatus").textContent="";api.watchAuth(async u=>{closeSession();user=u;if(!u){$("#loginStatus").textContent="";return}try{if(!await api.authorized(u.uid)){await api.logout();$("#loginStatus").textContent="Доступ не предоставлен. Обратитесь к администратору Firebase.";return}const result=await api.load(u.uid);if(user?.uid!==u.uid)return;state.directories=normalizeDirectories(result.directories);state.profile=result.profile||defaultProfile();state.visits=result.visits;state.draft=result.draft?.draft||fresh();state.editId=result.draft?.editId??null;state.dirty=!!result.draft;state.page="dashboard";showApp();let revoke=()=>{toast("Доступ к журналу отозван.");api.logout()};unsub.push(api.watchAccess(u.uid,a=>{if(!a)revoke()},revoke),api.watchVisits(v=>{state.visits=v;if(["dashboard","archive","analytics"].includes(state.page))render()},showError),api.watchDirectories(v=>{state.directories=normalizeDirectories(v);if(state.page==="directories")render();else if(state.page==="form")updateClassHint()},showError));}catch(e){$("#loginStatus").textContent="Ошибка доступа к журналу. Проверьте настройки Firestore.";console.error(e);await api.logout().catch(()=>{});}})}catch(e){console.error(e);$("#loginStatus").textContent="Не удалось подключиться к Firebase. Проверьте конфигурацию и интернет."}}
-$("#loginForm").addEventListener("submit",async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{if(!api)throw Error("Firebase ещё не подключён.");await api.login(e.target.email.value.trim(),e.target.password.value);e.target.password.value=""}catch(e){$("#loginStatus").textContent="Не удалось войти. Проверьте адрес и пароль."}finally{b.disabled=false}});
-$("#resetPassword").onclick=async()=>{const email=$("#loginForm").email.value.trim();if(!email||!api){$("#loginStatus").textContent="Введите адрес электронной почты.";return}try{await api.reset(email);$("#loginStatus").textContent="Если аккаунт существует, будет отправлена ссылка для восстановления."}catch{$("#loginStatus").textContent="Не удалось отправить запрос."}};
-$("#logout").onclick=async()=>{if(state.dirty)await persistDraft().catch(showError);await api.logout()};
+let registrationMode=false, authEpoch=0, authStatus="", authBusy=false;
+const PENDING_ACCESS="Учётная запись существует. Доступ к журналу пока не подтверждён: обратитесь к администратору гимназии и сообщите свой адрес электронной почты.";
+function setAuthStatus(message){authStatus=message;$("#loginStatus").textContent=message}
+function setAuthMode(register,clearStatus=true){
+  registrationMode=register;
+  const form=$("#loginForm");
+  $("#confirmPasswordRow").hidden=!register;
+  form.elements.passwordRepeat.disabled=!register;
+  form.elements.passwordRepeat.required=register;
+  form.elements.passwordRepeat.value="";
+  form.elements.password.autocomplete=register?"new-password":"current-password";
+  if(register)form.elements.password.minLength=8;else form.elements.password.removeAttribute("minlength");
+  $("#registrationHint").hidden=!register;
+  $("#authSubmit").textContent=register?"Создать аккаунт":"Войти";
+  $("#toggleRegistration").textContent=register?"Уже есть аккаунт? Войти":"Зарегистрироваться";
+  $("#resetPassword").hidden=register;
+  if(clearStatus)setAuthStatus("");
+}
+function setAuthBusy(busy){authBusy=busy;$("#authSubmit").disabled=busy;$("#toggleRegistration").disabled=busy||!api;$("#resetPassword").disabled=busy}
+async function init(){
+  const c=window.FIREBASE_CONFIG||{};
+  if(!c.apiKey||!c.projectId||!c.authDomain){loadDemo();return}
+  mode="firebase";$("#login").hidden=false;setAuthBusy(true);setAuthStatus("Подключение к Firebase…");
+  try{
+    api=await connectFirebase(c);setAuthBusy(false);setAuthStatus("");
+    api.watchAuth(async u=>{
+      const epoch=++authEpoch;closeSession();user=u;
+      if(!u){$("#loginStatus").textContent=authStatus;return}
+      try{
+        const authorized=await api.authorized(u.uid);
+        if(epoch!==authEpoch)return;
+        if(!authorized){setAuthStatus(PENDING_ACCESS);await api.logout();return}
+        const result=await api.load(u.uid);if(epoch!==authEpoch||user?.uid!==u.uid)return;
+        state.directories=normalizeDirectories(result.directories);state.profile=result.profile||defaultProfile();state.visits=result.visits;state.draft=result.draft?.draft||fresh();state.editId=result.draft?.editId??null;state.dirty=!!result.draft;state.page="dashboard";
+        setAuthStatus("");showApp();
+        let revoke=()=>{setAuthStatus("Доступ к журналу отозван. Обратитесь к администратору.");toast("Доступ к журналу отозван.");api.logout()};
+        unsub.push(api.watchAccess(u.uid,a=>{if(!a)revoke()},revoke),api.watchVisits(v=>{state.visits=v;if(["dashboard","archive","analytics"].includes(state.page))render()},showError),api.watchDirectories(v=>{state.directories=normalizeDirectories(v);if(state.page==="directories")render();else if(state.page==="form")updateClassHint()},showError));
+      }catch(e){if(epoch!==authEpoch)return;setAuthStatus("Ошибка доступа к журналу. Проверьте подключение и настройки Firestore.");console.error(e);await api.logout().catch(()=>{});}
+    });
+  }catch(e){console.error(e);setAuthBusy(false);setAuthStatus("Не удалось подключиться к Firebase. Проверьте конфигурацию и интернет.")}
+}
+$("#toggleRegistration").onclick=()=>{if(!authBusy&&api){$("#loginForm").elements.password.value="";setAuthMode(!registrationMode)}};
+$("#loginForm").addEventListener("submit",async e=>{
+  e.preventDefault();if(authBusy)return;
+  const form=e.currentTarget,fields=form.elements,email=fields.email.value.trim(),password=fields.password.value,register=registrationMode;
+  if(!api){setAuthStatus("Firebase ещё не подключён.");return}
+  if(register&&password.length<8){setAuthStatus("Придумайте пароль не короче 8 символов.");return}
+  if(register&&password!==fields.passwordRepeat.value){setAuthStatus("Пароли не совпадают.");return}
+  setAuthBusy(true);setAuthStatus(register?"Создаём учётную запись…":"Выполняем вход…");
+  try{
+    if(register){
+      await api.register(email,password);
+      setAuthMode(false,false);
+      setAuthStatus(PENDING_ACCESS);
+    }else{
+      await api.login(email,password);
+      if(authStatus==="Выполняем вход…")setAuthStatus("Проверяем доступ…");
+    }
+    fields.password.value="";fields.passwordRepeat.value="";
+  }catch(error){
+    const code=error?.code;
+    if(register){
+      const errors={"auth/email-already-in-use":"Аккаунт с таким адресом уже существует. Войдите или восстановите пароль.","auth/invalid-email":"Проверьте адрес электронной почты.","auth/weak-password":"Выберите более надёжный пароль.","auth/operation-not-allowed":"Регистрация временно недоступна.","auth/too-many-requests":"Слишком много попыток. Повторите позже.","auth/network-request-failed":"Ошибка сети. Проверьте подключение."};
+      setAuthStatus(errors[code]||"Не удалось зарегистрироваться. Попробуйте позже.");
+    }else setAuthStatus(code==="auth/network-request-failed"?"Ошибка сети. Проверьте подключение.":"Не удалось войти. Проверьте адрес и пароль.");
+  }finally{setAuthBusy(false)}
+});
+$("#resetPassword").onclick=async()=>{if(authBusy)return;const email=$("#loginForm").elements.email.value.trim();if(!email||!api){setAuthStatus("Введите адрес электронной почты.");return}try{await api.reset(email);setAuthStatus("Если аккаунт существует, будет отправлена ссылка для восстановления.")}catch{setAuthStatus("Не удалось отправить запрос.")}};
+$("#logout").onclick=async()=>{setAuthStatus("");if(state.dirty)await persistDraft().catch(showError);await api.logout()};
 function nav(p){if(!pages[p])return;if(p==="form"&&!state.draft)state.draft=fresh();state.page=p;$("#menu").setAttribute("aria-expanded","false");$(".sidebar").classList.remove("open");render();window.scrollTo(0,0)}
 function render(){if($("#app").hidden)return;$("#breadcrumb").textContent=pages[state.page];$$("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===state.page));const content={dashboard:renderDashboard,form:renderForm,archive:()=>renderArchive(false),analytics:()=>renderArchive(true),directories:renderDirectories,profile:renderProfile}[state.page]();$("#main").innerHTML=content;if(state.page==="form"&&state.readOnly)$$("[data-field],[data-note],[data-goal],[data-resource],#customGoal,[data-action=score],[data-action=generate],[data-action=ai],[data-action=customGoal],[data-action=removeGoal]").forEach(el=>el.disabled=true);}
 function head(title,sub,button=""){return `<div class="page-head"><div><h1>${title}</h1>${sub?`<p>${sub}</p>`:""}</div>${button}</div>`}

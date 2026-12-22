@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#153d46"><title>Журнал анализа уроков — Браславская гимназия</title><link rel="stylesheet" href="styles.css"></head>
 <body>
 <div id="login" class="auth-view" hidden>
-  <form id="loginForm" class="auth-card"><div class="brand-mark">ЖУ</div><div class="eyebrow">БРАСЛАВСКАЯ ГИМНАЗИЯ</div><h1>Журнал анализа уроков</h1><p>Вход для представителей администрации</p><label>Электронная почта<input name="email" type="email" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Войти</button><button id="resetPassword" type="button" class="ghost">Восстановить пароль</button><p id="loginStatus" role="status"></p></form>
+  <form id="loginForm" class="auth-card"><div class="brand-mark">ЖУ</div><div class="eyebrow">БРАСЛАВСКАЯ ГИМНАЗИЯ</div><h1>Журнал анализа уроков</h1><p>Вход для представителей администрации</p><label>Электронная почта<input name="email" type="email" autocomplete="username" required></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required></label><label id="confirmPasswordRow" hidden>Повторите пароль<input name="passwordRepeat" type="password" autocomplete="new-password" disabled></label><p id="registrationHint" class="small-text muted" hidden>Регистрация доступна представителям администрации гимназии. После создания аккаунта дождитесь подтверждения доступа администратором журнала.</p><button id="authSubmit" class="primary" type="submit">Войти</button><button id="toggleRegistration" type="button" class="secondary" disabled>Зарегистрироваться</button><button id="resetPassword" type="button" class="ghost">Восстановить пароль</button><p id="loginStatus" role="status" aria-live="polite"></p></form>
 </div>
 <div id="app" hidden>
 <aside class="sidebar">
@@ -18,5 +18,5 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <dialog id="modal"><div id="modalContent"></div></dialog>
 <section id="printView" aria-hidden="true"></section>
-<script src="config.js"></script><script src="data.js"></script><script src="template.js"></script><script src="export.js"></script><script type="module" src="app.js"></script>
+<script src="config.js"></script><script src="data.js"></script><script src="template.js"></script><script src="export.js"></script><script type="module" src="app.js?v=registration-1"></script>
 </body></html>

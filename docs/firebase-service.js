@@ -7,6 +7,7 @@ export async function connectFirebase(config) {
   return {
     watchAuth:cb=>u.onAuthStateChanged(auth,cb),
     login:(email,password)=>u.signInWithEmailAndPassword(auth,email,password),
+    register:(email,password)=>u.createUserWithEmailAndPassword(auth,email,password),
     logout:()=>u.signOut(auth),
     reset:email=>u.sendPasswordResetEmail(auth,email),
     authorized:async uid=>{const doc=await f.getDoc(ref("admins",uid));return doc.exists() && doc.data().active===true},
