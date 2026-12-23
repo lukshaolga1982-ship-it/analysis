@@ -7,5 +7,5 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "836811304087",
   appId: "1:836811304087:web:a6e3393f197a7dc72f8dd2"
 };
-// Методический банк работает без платного ИИ.
-window.AI_CONFIG = { enabled: false, region: "europe-west1" };
+// Qwen: API-ключ хранится только в Cloudflare Worker. Методический банк всегда доступен.
+window.AI_CONFIG = { enabled: true, workerUrl: "https://lesson-analysis-ai.lukshaolga1982.workers.dev" };

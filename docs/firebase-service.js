@@ -1,6 +1,6 @@
 const BASE="https://www.gstatic.com/firebasejs/10.14.1/";
 export async function connectFirebase(config) {
-  const [a,u,f,fn]=await Promise.all([import(BASE+"firebase-app.js"),import(BASE+"firebase-auth.js"),import(BASE+"firebase-firestore.js"),import(BASE+"firebase-functions.js")]);
+  const [a,u,f]=await Promise.all([import(BASE+"firebase-app.js"),import(BASE+"firebase-auth.js"),import(BASE+"firebase-firestore.js")]);
   const app=a.initializeApp(config), auth=u.getAuth(app),db=f.getFirestore(app);
   await u.setPersistence(auth,u.browserSessionPersistence);
   const ref=(col,id)=>f.doc(db,col,id);
@@ -24,6 +24,14 @@ export async function connectFirebase(config) {
     clearDraft:uid=>f.deleteDoc(ref("drafts",uid)),
     saveVisit:(id,value)=>f.setDoc(ref("visits",id),value),
     deleteVisit:id=>f.deleteDoc(ref("visits",id)),
-    refine:async payload=>(await fn.httpsCallable(fn.getFunctions(app,window.AI_CONFIG.region),"refineConclusion")(payload)).data
+    refine:async payload=>{
+      const current=auth.currentUser, endpoint=window.AI_CONFIG?.workerUrl;
+      if(!current||!endpoint)throw Error("ИИ не настроен или требуется вход.");
+      const url=new URL(endpoint);
+      if(url.protocol!=="https:"||!url.hostname.endsWith(".workers.dev")||url.username||url.password||url.search||url.hash)throw Error("Некорректный адрес сервиса ИИ.");
+      const token=await current.getIdToken();
+      const r=await fetch(url.origin+"/refine",{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({token,scores:payload.scores,goalTypes:payload.goalTypes}),redirect:"error",signal:AbortSignal.timeout(70000)});
+      const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof data.error==="string"?data.error:"ИИ временно недоступен.");return data;
+    }
   };
 }
