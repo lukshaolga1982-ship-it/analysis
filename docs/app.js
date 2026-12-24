@@ -1,4 +1,4 @@
-import {connectFirebase} from './firebase-service.js?v=qwen-2';
+import {connectFirebase} from './firebase-service.js?v=users-6';
 const D=window.LESSON_DATA, $=sel=>document.querySelector(sel), $$=sel=>[...document.querySelectorAll(sel)];
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const localDay=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"Europe/Minsk"});
@@ -14,8 +14,8 @@ const defaultDirs=demo=>({teachers:demo?["Демонстрационный пе�
 const defaultProfile=()=>({name:"",position:"Заместитель директора",institution:"ГУО «Браславская гимназия имени Героя Советского Союза И.Н. Волчкова»"});
 const fresh=()=>({teacher:"",subject:"",className:"",date:localDay(),topic:"",objective:"",goals:[],lessonType:"",lessonPlan:"",resources:[],extraResources:"",scores:Array(10).fill(null),notes:Array(10).fill(""),generalNotes:"",lessonOutcome:"",conclusion:"",recommendations:"",manualText:false,visitor:state.profile.name,position:state.profile.position,institution:state.profile.institution});
 let mode="demo", api=null,user=null, unsub=[], draftTimer=null, toastTimer=null, generationBusy=false, draftVersion=0;
-const state={page:"dashboard",directories:defaultDirs(true),profile:defaultProfile(),visits:[],draft:null,editId:null,dirty:false,filter:{q:"",teacher:"",subject:"",className:"",goal:"",from:"",to:""},goalSearch:"",sort:"desc",readOnly:false};
-const pages={dashboard:"Обзор",form:"Карта анализа урока",archive:"Архив посещений",analytics:"Аналитика",directories:"Справочники",profile:"Профиль"};
+const state={page:"dashboard",directories:defaultDirs(true),profile:defaultProfile(),visits:[],draft:null,editId:null,dirty:false,filter:{q:"",teacher:"",subject:"",className:"",goal:"",from:"",to:""},goalSearch:"",sort:"desc",readOnly:false,canManage:false,access:null,accessBusy:false,accessError:""};
+const pages={dashboard:"Обзор",form:"Карта анализа урока",archive:"Архив посещений",analytics:"Аналитика",directories:"Справочники",profile:"Профиль",users:"Пользователи"};
 function toast(msg){const el=$("#toast");el.textContent=msg;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),4200)}
 function showError(e){console.error(e);toast("Не удалось выполнить действие. "+(e?.message||"Проверьте подключение и повторите попытку."))}
 function getLocal(k,def){try{return JSON.parse(localStorage.getItem("lesson-journal-v1-"+k))??def}catch{return def}}
@@ -40,10 +40,10 @@ function mergedRoster(dirs,raw){const r=validatedRoster(raw),next=normalizeDirec
   return next;
 }
 function loadDemo(){state.directories=normalizeDirectories(getLocal("directories",null),true);if(window.PRIVATE_ROSTER&&!getLocal("roster-v2-imported",false)){state.directories=mergedRoster(state.directories,window.PRIVATE_ROSTER);try{putLocal("directories",state.directories);putLocal("roster-v2-imported",true)}catch{}}state.profile=getLocal("profile",defaultProfile());state.visits=getLocal("visits",[]);const x=getLocal("draft",null);state.draft=x?.draft??fresh();state.editId=x?.editId??null;state.dirty=!!x;showApp()}
-function showApp(){ $("#login").hidden=true;$("#app").hidden=false;$("#modeBadge").textContent=mode==="demo"?"Демонстрация · данные в браузере":"Рабочий режим · Firebase";$("#logout").hidden=mode==="demo";$("#connection").textContent=mode==="demo"?"Локальный режим":"Общий журнал";$("#profileName").textContent=state.profile.name||user?.email||"Администратор";render()}
-function closeSession(){unsub.forEach(f=>f());unsub=[];clearTimeout(draftTimer);draftVersion++;state.visits=[];state.draft=null;state.editId=null;state.readOnly=false;state.dirty=false;state.profile=defaultProfile();state.directories=defaultDirs(false);$("#app").hidden=true;$("#login").hidden=false}
+function showApp(){ $("#login").hidden=true;$("#app").hidden=false;$("#modeBadge").textContent=mode==="demo"?"Демонстрация · данные в браузере":"Рабочий режим · Firebase";$("#logout").hidden=mode==="demo";$("#connection").textContent=mode==="demo"?"Локальный режим":"Общий журнал";$("#profileName").textContent=state.profile.name||user?.email||"Администратор";$("#manageUsersNav").hidden=!state.canManage;render()}
+function closeSession(){unsub.forEach(f=>f());unsub=[];clearTimeout(draftTimer);draftVersion++;state.visits=[];state.draft=null;state.editId=null;state.readOnly=false;state.dirty=false;state.profile=defaultProfile();state.directories=defaultDirs(false);state.canManage=false;state.access=null;state.accessBusy=false;state.accessError="";$("#manageUsersNav").hidden=true;$("#app").hidden=true;$("#login").hidden=false}
 let registrationMode=false, authEpoch=0, authStatus="", authBusy=false;
-const PENDING_ACCESS="Учётная запись существует. Доступ к журналу пока не подтверждён: обратитесь к администратору гимназии и сообщите свой адрес электронной почты.";
+const PENDING_ACCESS="Заявка отправлена. Доступ к журналу пока не подтверждён. Дождитесь решения администратора.";
 function setAuthStatus(message){authStatus=message;$("#loginStatus").textContent=message}
 function setAuthMode(register,clearStatus=true){
   registrationMode=register;
@@ -73,8 +73,18 @@ async function init(){
       try{
         const authorized=await api.authorized(u.uid);
         if(epoch!==authEpoch)return;
-        if(!authorized){setAuthStatus(PENDING_ACCESS);await api.logout();return}
-        const result=await api.load(u.uid);if(epoch!==authEpoch||user?.uid!==u.uid)return;
+        if(!authorized){
+          let status=PENDING_ACCESS;
+          try{
+            const decision=await api.requestAccess(u);
+            if(decision==='rejected')status="Заявка отклонена. Если это ошибка, обратитесь к администратору гимназии.";
+            if(decision==='revoked'||decision==='approved')status="Доступ к журналу не активен. Обратитесь к администратору гимназии.";
+          }catch(e){console.error(e);status="Учётная запись создана или существует, но заявку пока не удалось отправить. Попробуйте войти снова или обратитесь к администратору.";}
+          if(epoch!==authEpoch)return;
+          setAuthStatus(status);await api.logout();return;
+        }
+        const [result,canManage]=await Promise.all([api.load(u.uid),api.canManage(u.uid).catch(()=>false)]);if(epoch!==authEpoch||user?.uid!==u.uid)return;
+        state.canManage=canManage;
         state.directories=normalizeDirectories(result.directories);state.profile=result.profile||defaultProfile();state.visits=result.visits;state.draft=result.draft?.draft||fresh();state.editId=result.draft?.editId??null;state.dirty=!!result.draft;state.page="dashboard";
         setAuthStatus("");showApp();
         let revoke=()=>{setAuthStatus("Доступ к журналу отозван. Обратитесь к администратору.");toast("Доступ к журналу отозван.");api.logout()};
@@ -95,7 +105,7 @@ $("#loginForm").addEventListener("submit",async e=>{
     if(register){
       await api.register(email,password);
       setAuthMode(false,false);
-      setAuthStatus(PENDING_ACCESS);
+      if(authStatus==="Создаём учётную запись…")setAuthStatus("Проверяем доступ…");
     }else{
       await api.login(email,password);
       if(authStatus==="Выполняем вход…")setAuthStatus("Проверяем доступ…");
@@ -111,8 +121,8 @@ $("#loginForm").addEventListener("submit",async e=>{
 });
 $("#resetPassword").onclick=async()=>{if(authBusy)return;const email=$("#loginForm").elements.email.value.trim();if(!email||!api){setAuthStatus("Введите адрес электронной почты.");return}try{await api.reset(email);setAuthStatus("Если аккаунт существует, будет отправлена ссылка для восстановления.")}catch{setAuthStatus("Не удалось отправить запрос.")}};
 $("#logout").onclick=async()=>{setAuthStatus("");if(state.dirty)await persistDraft().catch(showError);await api.logout()};
-function nav(p){if(!pages[p])return;if(p==="form"&&!state.draft)state.draft=fresh();state.page=p;$("#menu").setAttribute("aria-expanded","false");$(".sidebar").classList.remove("open");render();window.scrollTo(0,0)}
-function render(){if($("#app").hidden)return;$("#breadcrumb").textContent=pages[state.page];$$("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===state.page));const content={dashboard:renderDashboard,form:renderForm,archive:()=>renderArchive(false),analytics:()=>renderArchive(true),directories:renderDirectories,profile:renderProfile}[state.page]();$("#main").innerHTML=content;if(state.page==="form"&&state.readOnly)$$("[data-field],[data-note],[data-goal],[data-resource],#customGoal,#lessonPlanFile,[data-action=score],[data-action=generate],[data-action=ai],[data-action=customGoal],[data-action=removeGoal]").forEach(el=>el.disabled=true);}
+function nav(p){if(!pages[p]||(p==="users"&&!state.canManage))return;if(p==="form"&&!state.draft)state.draft=fresh();state.page=p;$("#menu").setAttribute("aria-expanded","false");$(".sidebar").classList.remove("open");render();window.scrollTo(0,0);if(p==="users")refreshAccess()}
+function render(){if($("#app").hidden)return;if(state.page==="users"&&!state.canManage)state.page="dashboard";$("#breadcrumb").textContent=pages[state.page];$$("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===state.page));const content={dashboard:renderDashboard,form:renderForm,archive:()=>renderArchive(false),analytics:()=>renderArchive(true),directories:renderDirectories,profile:renderProfile,users:renderUsers}[state.page]();$("#main").innerHTML=content;if(state.page==="form"&&state.readOnly)$$("[data-field],[data-note],[data-goal],[data-resource],#customGoal,#lessonPlanFile,[data-action=score],[data-action=generate],[data-action=ai],[data-action=customGoal],[data-action=removeGoal]").forEach(el=>el.disabled=true);}
 function head(title,sub,button=""){return `<div class="page-head"><div><h1>${title}</h1>${sub?`<p>${sub}</p>`:""}</div>${button}</div>`}
 const scoreTag=v=>`<span class="tag ${tone(sum(v))}">${sum(v)} / 20</span>`;
 function metrics(v){const avg=v.length?(v.reduce((a,b)=>a+sum(b),0)/v.length).toFixed(1).replace(".",","):"—";return `<div class="grid metrics">${[["Посещено уроков",v.length,"Завершённые карты"],["Педагогов",new Set(v.map(x=>x.teacher)).size,"Уникальные педагоги"],["Средний балл",avg,"Из 20 возможных"],["16–20 баллов",v.filter(x=>sum(x)>=16).length,"По исходной шкале"]].map(x=>`<div class="card metric"><div class="metric-label">${x[0]}</div><div class="metric-value">${x[1]}</div><div class="metric-hint">${x[2]}</div></div>`).join("")}</div>`}
@@ -383,6 +393,43 @@ function refreshResults(){const el=$("#results");if(el)el.innerHTML=state.page==
 const dirNames={teachers:"Педагоги",subjects:"Учебные предметы",classes:"Классы",types:"Типы уроков",resources:"Ресурсы",goals:"Цели посещения"};
 function renderDirectories(){return head("Справочники","Добавляйте, редактируйте и удаляйте варианты выбора. Педагог, предмет и класс выбираются независимо.")+`<div class="grid dir-grid">${Object.keys(dirNames).map(k=>`<section class="card"><div class="section-head"><h2>${dirNames[k]}</h2><span class="tag">${state.directories[k].length}</span></div><div class="inline-add"><input id="add-${k}" placeholder="${k==="teachers"?"Фамилия Имя Отчество":"Новая запись"}"><button class="primary small" data-action="addDir" data-key="${k}">Добавить</button></div>${k==="teachers"?'<details><summary class="small-text">Добавить список педагогов</summary><textarea id="bulkTeachers" rows="4" placeholder="Один педагог в каждой строке"></textarea><button class="secondary small" data-action="bulkTeachers">Добавить список</button></details><details style="margin-top:8px"><summary class="small-text">Импорт справочника из расписания</summary><label>Файл JSON<input type="file" id="rosterFile" accept=".json,application/json"></label><button class="secondary small" data-action="importRoster">Загрузить справочник</button><p class="small-text muted">Существующие записи не удаляются. Для общего журнала импортируйте после входа в Firebase.</p></details>':""}${k==="goals"?'<input id="goalProgram" placeholder="Программа наблюдения (необязательно)">':""}<div class="dir-list">${state.directories[k].map((o,i)=>`<div class="dir-row"><span>${esc(k==="goals"?o.text:o)}${k==="goals"?`<small class="muted" style="display:block">${esc(o.group||"Пользовательские цели")}</small>`:""}${k==="teachers"&&assignment(o)?`<small class="muted" style="display:block">${esc([assignment(o).classes?.join(", "),assignment(o).note].filter(Boolean).join(" · ")||"Классы не заданы")}</small>`:""}</span><div class="row-buttons"><button class="secondary small" data-action="editDir" data-key="${k}" data-index="${i}" aria-label="Редактировать запись">Изм.</button>${k==="teachers"?`<button class="secondary small" data-action="editAssignment" data-index="${i}">Классы</button>`:""}<button class="danger small" data-action="deleteDir" data-key="${k}" data-index="${i}" aria-label="Удалить запись">×</button></div></div>`).join("")||'<p class="muted small-text">Справочник пуст.</p>'}</div></section>`).join("")}</div>`}
 async function saveDirectories(val){if(mode==="demo")putLocal("directories",val);else await api.saveDirectories(val);state.directories=val;render();toast("Справочник обновлён")}
+function accessRows(){
+  const data=state.access;if(!data)return [];
+  const byId=new Map();
+  for(const a of data.admins)byId.set(a.uid,{uid:a.uid,active:a.active===true,email:a.email||"",hasAdmin:true});
+  for(const r of data.requests)byId.set(r.uid,{...byId.get(r.uid),uid:r.uid,email:r.email,createdAt:r.createdAt,status:r.status,hasRequest:true});
+  for(const uid of data.managers)byId.set(uid,{...byId.get(uid),uid,manager:true});
+  return [...byId.values()].map(row=>({...row,label:row.manager?"Управляющий":row.active?"Доступ открыт":row.status==="pending"?"Ожидает решения":row.status==="rejected"?"Отклонена":"Доступ закрыт",email:row.uid===user?.uid?user.email:row.email})).sort((a,b)=>Number(b.status==="pending"&&!b.active)-Number(a.status==="pending"&&!a.active)||(a.email||a.uid).localeCompare(b.email||b.uid,"ru"));
+}
+function renderUsers(){
+  if(!state.canManage)return "";
+  const rows=accessRows(),pending=rows.filter(x=>x.status==="pending"&&!x.active&&!x.manager).length,active=rows.filter(x=>x.active).length;
+  const disabled=state.accessBusy?"disabled":"";
+  const date=r=>{try{return r.createdAt?.toDate?.().toLocaleString("ru-RU",{timeZone:"Europe/Minsk"})||"—"}catch{return "—"}};
+  return head("Управление пользователями","Подтверждайте заявки представителей администрации и при необходимости закрывайте доступ к общему журналу.",`<button class="secondary" data-action="refreshAccess" ${disabled}>Обновить список</button>`)+
+    `<div class="grid metrics"><div class="card metric"><div class="metric-label">Ожидают подтверждения</div><div class="metric-value">${pending}</div></div><div class="card metric"><div class="metric-label">Доступ открыт</div><div class="metric-value">${active}</div></div></div><div class="notice">Перед подтверждением убедитесь, что адрес принадлежит сотруднику администрации. Одобрение открывает доступ к общему архиву. Закрытие доступа не удаляет созданные карты.</div>`+
+    (state.accessError?`<div class="notice">${esc(state.accessError)}</div>`:"")+
+    (state.accessBusy?'<p role="status">Загрузка…</p>':"")+
+    `<section class="card"><div class="section-head"><h2>Учётные записи и заявки</h2></div>${state.access?(rows.length?`<div class="table-scroll" style="overflow-x:auto"><table><thead><tr><th>Электронная почта / UID</th><th>Дата заявки</th><th>Статус</th><th>Действия</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${esc(r.email||"Адрес не указан")}</strong><div class="small-text muted" style="overflow-wrap:anywhere">${esc(r.uid)}</div></td><td>${esc(date(r))}</td><td><span class="tag ${r.active?"":r.status==="pending"?"mid":"low"}">${esc(r.label)}</span></td><td>${r.manager||r.uid===user?.uid?'<span class="muted">Защищён</span>':r.active?`<button class="secondary small" data-action="reviewAccess" data-key="revoke" data-id="${esc(r.uid)}" ${disabled}>Закрыть доступ</button>`:`<button class="primary small" data-action="reviewAccess" data-key="approve" data-id="${esc(r.uid)}" ${disabled}>${r.status==="pending"?"Одобрить":"Открыть доступ"}</button>${r.status==="pending"?` <button class="secondary small" data-action="reviewAccess" data-key="reject" data-id="${esc(r.uid)}" ${disabled}>Отклонить</button>`:""}`}</td></tr>`).join("")}</tbody></table></div>`:empty("Заявок пока нет")):""}</section>`;
+}
+async function refreshAccess(){
+  if(!state.canManage||state.accessBusy)return;
+  const epoch=authEpoch;state.accessBusy=true;state.accessError="";if(state.page==="users")render();
+  try{const data=await api.loadAccess();if(epoch===authEpoch)state.access=data;}
+  catch(e){if(epoch===authEpoch){state.access=null;state.accessError="Не удалось загрузить список. Проверьте подключение и права управляющего.";console.error(e)}}
+  finally{if(epoch===authEpoch){state.accessBusy=false;if(state.page==="users")render()}}
+}
+async function reviewAccess(uid,action){
+  if(!state.canManage||state.accessBusy||!["approve","reject","revoke"].includes(action))return;
+  const row=accessRows().find(x=>x.uid===uid);
+  if(!row||row.manager||uid===user?.uid||(action==="approve"&&row.active)||(action==="revoke"&&!row.active)||(action==="reject"&&(row.status!=="pending"||row.active)))return;
+  const identity=row.email||row.uid,question={approve:"Открыть доступ к общему журналу и архиву?",reject:"Отклонить заявку?",revoke:"Закрыть доступ к журналу? Сохранённые карты останутся в архиве."}[action];
+  if(!confirm(identity+"\n\n"+question))return;
+  const epoch=authEpoch;state.accessBusy=true;state.accessError="";render();
+  try{await api.reviewAccess(uid,action);if(epoch===authEpoch)toast({approve:"Доступ открыт.",reject:"Заявка отклонена.",revoke:"Доступ закрыт."}[action]);}
+  catch(e){if(epoch===authEpoch)showError(e)}
+  finally{if(epoch===authEpoch){state.accessBusy=false;await refreshAccess()}}
+}
 function renderProfile(){const p=state.profile;return head("Профиль посетившего урок","Эти данные будут автоматически подставляться в новые карты.")+`<section class="card" style="max-width:730px"><form id="profileForm" class="form-stack"><label>ФИО<input name="name" value="${esc(p.name)}" required></label><label>Должность<input name="position" value="${esc(p.position)}" required></label><label>Учреждение образования<input name="institution" value="${esc(p.institution)}"></label><button class="primary" type="submit">Сохранить профиль</button></form>${mode==="demo"?'<div class="notice" style="margin-top:18px">Данные демонстрации сохраняются только в этом браузере. Не используйте демонстрационный режим для реальных персональных данных.</div>':""}</section>`}
 function exportCurrent(type){if(!state.readOnly&&(!state.draft.conclusion||!state.draft.recommendations))autoGenerate();if(!validate(state.draft))return;const v=structuredClone(state.draft);if(type==="word")window.LessonExport.word(v);else if(type==="pdf")window.LessonExport.pdf(v).catch(showError);else if(type==="print")window.LessonExport.print(v);else {$("#modalContent").innerHTML=`<div class="section-head"><h2>Предварительный просмотр</h2><button class="secondary small" data-action="closeModal">Закрыть</button></div>`+window.LessonExport.html(v);$("#modal").showModal()}}
 const aiLimits={subject:120,topic:350,objective:1000,lessonType:120,customGoals:500,observations:1600,plan:2400};
@@ -426,7 +473,7 @@ async function confirmAI(){
   }catch(e){showError(e)}finally{generationBusy=false;const btn=$('[data-action="ai"]');if(btn){btn.disabled=false;btn.textContent='Индивидуальный вывод с ИИ'}}
 }
 document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.page){nav(b.dataset.page);return}if(b.id==="menu"){const open=$(".sidebar").classList.toggle("open");b.setAttribute("aria-expanded",open);return}const a=b.dataset.action;if(!a)return;const k=b.dataset.key,i=Number(b.dataset.index),vid=b.dataset.id;try{switch(a){
-case "new":await newCard();break;case "score":if(state.readOnly)return;state.draft.scores[i]=Number(b.dataset.score);document.getElementById("criterion-"+i).outerHTML=criterionHtml(D.criteria[i],i);autoGenerate();updateFormParts();touch();break;
+case "refreshAccess":await refreshAccess();break;case "reviewAccess":await reviewAccess(vid,k);break;case "new":await newCard();break;case "score":if(state.readOnly)return;state.draft.scores[i]=Number(b.dataset.score);document.getElementById("criterion-"+i).outerHTML=criterionHtml(D.criteria[i],i);autoGenerate();updateFormParts();touch();break;
 case "jump":document.getElementById("criterion-"+i)?.scrollIntoView({behavior:"smooth",block:"center"});break;
 case "removeGoal":if(state.readOnly)return;state.draft.goals=state.draft.goals.filter(g=>g.id!==vid);autoGenerate();updateGoals();touch();break;
 case "customGoal":if(state.readOnly)return;{const val=$("#customGoal").value.trim();if(!val)return;state.draft.goals.push({id:id(),text:val,program:"",focus:[],group:"Пользовательские цели"});$("#customGoal").value="";autoGenerate();updateGoals();touch();break}

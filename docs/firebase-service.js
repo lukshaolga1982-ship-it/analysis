@@ -11,6 +11,37 @@ export async function connectFirebase(config) {
     logout:()=>u.signOut(auth),
     reset:email=>u.sendPasswordResetEmail(auth,email),
     authorized:async uid=>{const doc=await f.getDoc(ref("admins",uid));return doc.exists() && doc.data().active===true},
+    requestAccess:async current=>{
+      if(auth.currentUser?.uid!==current.uid||!current.email)throw Error("Требуется вход с электронной почтой.");
+      return f.runTransaction(db,async tx=>{
+        const r=ref("accessRequests",current.uid),snap=await tx.get(r);
+        if(snap.exists())return snap.data().status;
+        tx.set(r,{email:current.email,createdAt:f.serverTimestamp(),status:"pending"});
+        return "pending";
+      });
+    },
+    canManage:async uid=>{const s=await f.getDoc(ref("accessManagers",uid));return s.exists()&&s.data().active===true},
+    loadAccess:async()=>{
+      const [requests,admins,managers]=await Promise.all([f.getDocs(f.collection(db,"accessRequests")),f.getDocs(f.collection(db,"admins")),f.getDocs(f.collection(db,"accessManagers"))]);
+      return {requests:requests.docs.map(s=>({...s.data(),uid:s.id})),admins:admins.docs.map(s=>({...s.data(),uid:s.id})),managers:managers.docs.map(s=>s.id)};
+    },
+    reviewAccess:async(uid,action)=>{
+      const actor=auth.currentUser?.uid;
+      if(!actor||!uid||uid===actor||!["approve","reject","revoke"].includes(action))throw Error("Действие недоступно.");
+      await f.runTransaction(db,async tx=>{
+        const ar=ref("admins",uid),rr=ref("accessRequests",uid),mr=ref("accessManagers",uid);
+        const [a,r,m]=await Promise.all([tx.get(ar),tx.get(rr),tx.get(mr)]);
+        if(m.exists())throw Error("Управляющий аккаунт защищён от изменений.");
+        if(action==="approve"){
+          if(!a.exists()&&!r.exists())throw Error("Заявка не найдена.");
+          tx.set(ar,{active:true},{merge:true});
+        }else if(action==="revoke"){
+          if(!a.exists()||a.data().active!==true)throw Error("Активный доступ не найден.");
+          tx.update(ar,{active:false});
+        }else if(!r.exists()||a.data()?.active===true||r.data().status!=="pending")throw Error("Заявка уже рассмотрена.");
+        if(r.exists())tx.update(rr,{status:{approve:"approved",reject:"rejected",revoke:"revoked"}[action],reviewedAt:f.serverTimestamp(),reviewedBy:actor});
+      });
+    },
     watchAccess:(uid,cb,err)=>f.onSnapshot(ref("admins",uid),s=>cb(s.exists()&&s.data().active===true),err),
     load:async uid=>{
       const [dirs,profile,draft,visits]=await Promise.all([f.getDoc(ref("settings","directories")),f.getDoc(ref("profiles",uid)),f.getDoc(ref("drafts",uid)),f.getDocs(f.collection(db,"visits"))]);
