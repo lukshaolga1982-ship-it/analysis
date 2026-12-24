@@ -136,25 +136,115 @@ function renderForm(){if(!state.draft)state.draft=fresh();const v=state.draft;re
 <section class="card"><div class="section-head"><h2>Используемые ресурсы</h2></div><div class="checkboxes">${[...new Set([...state.directories.resources,...v.resources])].map(x=>`<label class="resource"><input type="checkbox" data-resource="${esc(x)}" ${v.resources.includes(x)?"checked":""}>${esc(x)}</label>`).join("")}</div><div style="margin-top:12px">${fieldInput("extraResources","Другие ресурсы",false,"text","При необходимости")}</div></section>
 <section class="card"><div class="section-head"><h2>Оценивание по 10 параметрам</h2><span class="muted small-text">0–2 балла</span></div><div id="criteria">${D.criteria.map(criterionHtml).join("")}</div></section>
 <section class="card"><div class="section-head"><h2>Общие наблюдения</h2></div>${fieldArea("lessonOutcome","Выводы по уроку / достижение планируемых результатов","Что удалось установить на уроке?")}${fieldArea("generalNotes","Общие примечания","Дополнительные факты и наблюдения")}</section>
-<section class="card" id="summary"><div class="section-head"><h2>Итоговый вывод и рекомендации</h2></div><div id="summaryReview" class="notice" hidden>Сведения об уроке, оценки или цели изменены. Проверьте вывод и рекомендации или сформируйте новый текст.</div><p class="muted small-text">Банк учитывает тему, учебную цель и оценки. ИИ подготавливает индивидуальный методический текст и проверяет сходство с архивом. Проверьте вывод перед сохранением.</p><div class="row-buttons" style="margin:12px 0"><button class="secondary small" data-action="generate">Сформировать из банка</button><button class="secondary small" data-action="ai" ${(!window.AI_CONFIG?.enabled||mode==="demo")?"disabled":""}>Индивидуальный вывод с ИИ</button></div>${(!window.AI_CONFIG?.enabled||mode==="demo")?'<p class="small-text muted">ИИ станет доступен после подключения защищённого Cloudflare Worker. Банк работает без ИИ.</p>':""}${fieldArea("conclusion","Вывод","Появится после оценки всех критериев",5)}${fieldArea("recommendations","Рекомендации","Конкретные методические шаги",6)}<p class="small-text muted" style="margin-top:9px">Оценки выставляет посетивший урок. Система не принимает кадровых решений.</p></section></div><aside class="sticky" id="sideStatus">${sideStatus()}</aside></div>`}
+<section class="card" id="summary"><div class="section-head"><h2>Итоговый вывод и рекомендации</h2></div><div id="summaryReview" class="notice" hidden>Сведения об уроке, оценки или цели изменены. Проверьте вывод и рекомендации или сформируйте новый текст.</div><p class="muted small-text">Без ИИ формируется связный методический анализ с учётом темы, цели, оценок и записанных наблюдений. Повторное нажатие меняет формулировки. ИИ остаётся дополнительным вариантом. Проверьте вывод перед сохранением.</p><div class="row-buttons" style="margin:12px 0"><button class="secondary small" data-action="generate">Сформировать без ИИ</button><button class="secondary small" data-action="ai" ${(!window.AI_CONFIG?.enabled||mode==="demo")?"disabled":""}>Индивидуальный вывод с ИИ</button></div>${(!window.AI_CONFIG?.enabled||mode==="demo")?'<p class="small-text muted">ИИ станет доступен после подключения защищённого Cloudflare Worker. Банк работает без ИИ.</p>':""}${fieldArea("conclusion","Вывод","Появится после оценки всех критериев",5)}${fieldArea("recommendations","Рекомендации","Конкретные методические шаги",6)}<p class="small-text muted" style="margin-top:9px">Оценки выставляет посетивший урок. Система не принимает кадровых решений.</p></section></div><aside class="sticky" id="sideStatus">${sideStatus()}</aside></div>`}
 function updateFormParts(){if(state.page!=="form")return;$("#sideStatus").innerHTML=sideStatus();const g=$("#goalCount");if(g)g.textContent=state.draft.goals.length+" выбрано";}
 function updateGoals(){if($("#goalBody"))$("#goalBody").innerHTML=goalBody();updateFormParts()}
 function contextSeed(v){const x=[v.subject,v.topic,v.objective,v.lessonType,...v.scores,...v.goals.map(g=>g.id)].join('|');let h=2166136261;for(let i=0;i<x.length;i++)h=Math.imul(h^x.charCodeAt(i),16777619);return h>>>0}
+// Local methodology bank: each clause describes only the selected rubric level.
+// Independent variants change wording, never the meaning of a score.
+const bankClauses=[
+  [
+    ['в предметном содержании отмечены неточности','при изложении учебного материала отмечены отдельные ошибки'],
+    ['предметное содержание представлено в пределах учебно-методического комплекта','изложение материала опирается на содержание УМК'],
+    ['учебное содержание раскрыто с привлечением материалов, выходящих за рамки УМК','для раскрытия содержания наряду с УМК использованы дополнительные источники']
+  ],[
+    ['этап постановки учебной цели не представлен','организация целеполагания не нашла отражения в ходе урока'],
+    ['педагог сформулировал понятную учащимся цель с обозначением ожидаемого результата','учебная цель обозначена педагогом в доступной для учащихся форме'],
+    ['учащиеся включены в постановку цели и её удержание в ходе учебной деятельности','целеполагание организовано с участием учащихся и поддерживается на протяжении урока']
+  ],[
+    ['приёмы развития познавательной мотивации не нашли отражения в содержании урока','специальные приёмы стимулирования познавательного интереса не представлены'],
+    ['мотивация поддерживается преимущественно на этапе постановки цели','проблемная ситуация используется для мотивации в начале учебной деятельности'],
+    ['познавательная мотивация поддерживается на разных этапах урока','разнообразные приёмы мотивации сопровождают учебную деятельность на протяжении урока']
+  ],[
+    ['задания по работе с источниками информации не предусмотрены','работа учащихся с учебником и другими источниками не представлена в заданиях'],
+    ['работа с информацией организована преимущественно под непосредственным руководством педагога','поиск и обработка информации учащимися осуществляются в рамках фронтальной работы'],
+    ['учащимся предложены задания на самостоятельный поиск и обработку информации','работа с различными источниками ориентирована на самостоятельную продуктивную деятельность учащихся']
+  ],[
+    ['дифференциация учебных заданий не прослеживается','различия образовательных потребностей учащихся не отражены в дифференциации работы'],
+    ['дифференциация представлена различными видами заданий и формами работы','использованы отдельные средства дифференциации, однако её основания требуют уточнения'],
+    ['дифференциация заданий и форм работы имеет методическое обоснование','вариативность учебных заданий и форм работы опирается на обоснованные критерии дифференциации']
+  ],[
+    ['совместная деятельность в малых группах не предусмотрена','задания для содержательного сотрудничества учащихся не представлены'],
+    ['при преобладании фронтальной работы сотрудничество учащихся носит эпизодический характер','совместная деятельность учащихся представлена отдельными приёмами на фоне преимущественно фронтальной работы'],
+    ['групповые, коллективные и индивидуальные формы учебной деятельности сочетаются','организация взаимодействия предусматривает сочетание индивидуальной и совместной работы']
+  ],[
+    ['поддержание благоприятной атмосферы и внимания учащихся вызывает затруднения','в организации психологически комфортной работы и удержании внимания учащихся отмечены затруднения'],
+    ['создана психологически комфортная для работы атмосфера','на уроке поддерживается благоприятный психологический климат'],
+    ['благоприятная психологическая атмосфера сочетается с вниманием к включённости учащихся','педагог поддерживает комфортную атмосферу и сохраняет внимание учащихся к работе']
+  ],[
+    ['инициатива в решении учебных задач преимущественно остаётся у педагога','в организации учебной деятельности преобладает передача готовых знаний и способов действий'],
+    ['педагог направляет учащихся наводящими вопросами, периодически предоставляя им инициативу','сопровождение педагогом учебной деятельности сочетается с отдельными возможностями самостоятельного решения'],
+    ['педагог предоставляет учащимся возможность самостоятельно искать решение учебной задачи','сопровождение учебной деятельности предполагает самостоятельный поиск решения при дозированной помощи педагога']
+  ],[
+    ['оценивание достигнутых учащимися результатов не представлено','проверка достигнутых результатов в содержании урока не прослеживается'],
+    ['результаты оцениваются педагогом без представления критериев учащимся','оценивание осуществляется преимущественно педагогом, критерии для учащихся не обозначены'],
+    ['оценивание опирается на понятные критерии и предусматривает участие учащихся','наряду с оценкой педагога предусмотрено оценивание учащимися на основе представленных критериев']
+  ],[
+    ['рефлексия способов работы и причин затруднений не предусмотрена','задания на осмысление учащимися своего продвижения не представлены'],
+    ['осмысление учащимися результатов и затруднений организовано посредством отдельных рефлексивных заданий','рефлексия учебной деятельности представлена эпизодическими заданиями'],
+    ['рефлексия направлена на осмысление способов достижения цели и возникших затруднений','разнообразные приёмы рефлексии помогают учащимся осмыслить способы работы и причины затруднений']
+  ]
+];
+const bankFocus=['предметное содержание','организация целеполагания','познавательная мотивация','работа с источниками информации','дифференциация заданий','учебное сотрудничество','педагогическая поддержка','самостоятельность учащихся','критериальное оценивание','рефлексия учебной деятельности'];
+const bankGroups=[{ids:[0,1,2],title:'Содержание, цель и мотивация'},{ids:[3,4,5],title:'Организация познавательной деятельности'},{ids:[6,7],title:'Педагогическое взаимодействие'},{ids:[8,9],title:'Оценивание и рефлексия'}];
+const bankMaintain=['Продолжать использовать дополнительные источники, соотнося их с учебной целью.','Сохранять приёмы совместного целеполагания и возвращения к учебной цели.','Продолжать поддерживать познавательную мотивацию на каждом этапе урока.','Сохранять задания на самостоятельный поиск и критическое осмысление информации.','Продолжать обосновывать выбор уровней заданий и форм поддержки.','Сохранять содержательное сочетание индивидуальной, парной и групповой деятельности.','Продолжать поддерживать благоприятную атмосферу и включённость учащихся.','Сохранять пространство для самостоятельного поиска решения учащимися.','Продолжать использовать прозрачные критерии, самооценку и взаимооценку.','Сохранять разнообразные приёмы осмысления учащимися способов достижения цели.'];
+const bankClean=value=>String(value??'').replace(/\s+/g,' ').trim().replace(/[.!?;]+$/,'');
+const bankQuote=value=>'«'+bankClean(value).replace(/[«»]/g,'"')+'»';
+const bankCap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+function bankList(items){return items.length<2?(items[0]||''):items.slice(0,-1).join(', ')+' и '+items[items.length-1]}
 function generated(v){
-  const order=[...new Set(v.goals.flatMap(g=>g.focus||[]).concat(D.criteria.map((_,i)=>i)))];
-  const strong=order.filter(i=>v.scores[i]===2).map(i=>D.criteria[i].positive),weak=order.filter(i=>v.scores[i]===0).map(i=>D.criteria[i].short.toLowerCase()),mid=order.filter(i=>v.scores[i]===1).map(i=>D.criteria[i].short.toLowerCase());
-  const seed=contextSeed(v)%3,subject=String(v.subject||'').trim(),topic=String(v.topic||'').trim(),objective=String(v.objective||'').trim();
-  const topicText=topic?'урока по теме «'+topic.replace(/[«»]/g,'').trim()+'»':'урока';
-  let c=[`При анализе ${topicText} получено ${sum(v)} из 20 баллов.`,`По результатам наблюдения ${topicText} итоговая оценка составила ${sum(v)} из 20 баллов.`,`Анализ ${topicText} по десяти критериям: ${sum(v)} из 20 баллов.`][seed];
-  if(subject)c+=' Учебный предмет: '+subject+'.';
-  if(objective)c+=' При интерпретации наблюдений следует соотнести их с планируемым результатом урока: '+objective.replace(/[.。]+$/,'')+'.';
-  if(strong.length)c+=[' Сильные стороны по выставленным критериям: ',' По оценкам отмечаются следующие сильные стороны: ',' Наиболее результативные аспекты по рубрике: '][seed]+strong.join('; ')+'.';
-  if(weak.length)c+=[' Приоритетные направления методической поддержки: ',' Особого методического внимания требуют: ',' В первую очередь целесообразно проработать: '][seed]+weak.join(', ')+'.';
-  if(mid.length)c+=[' Направления дальнейшего совершенствования: ',' Резервы совершенствования наблюдаются в следующих аспектах: ',' Дальнейшую работу целесообразно сосредоточить на следующих аспектах: '][seed]+mid.join(', ')+'.';
-  if(v.goals.length)c+=' Степень достижения выбранных целей посещения и учебной цели необходимо уточнить по фактическим наблюдениям.';
-  let r=order.filter(i=>v.scores[i]<2).sort((a,b)=>v.scores[a]-v.scores[b]).map(i=>D.criteria[i].rec[v.scores[i]]);
-  if(!r.length)r=['Сохранять результативные методические приёмы и делиться опытом их применения на заседаниях методических объединений.','Продолжать отслеживать достижение планируемых результатов и обучать учащихся самостоятельной рефлексии.'];
-  return {conclusion:c.trim(),recommendations:r.map((x,i)=>(i+1)+'. '+x).join('\n')};
+  const seed=contextSeed(v)+Math.max(0,Number(v.bankVariant)||0)*31;
+  const pick=(options,salt=0)=>options[((seed+salt)%options.length+options.length)%options.length];
+  const focus=[...new Set((v.goals||[]).flatMap(g=>Array.isArray(g.focus)?g.focus:[]))].filter(i=>Number.isInteger(i)&&i>=0&&i<10);
+  const order=[...new Set([...focus,...D.criteria.map((_,i)=>i)])];
+  const ranked=order.filter(i=>v.scores[i]<2).sort((a,b)=>v.scores[a]-v.scores[b]);
+  const subject=bankClean(v.subject),topic=bankClean(v.topic),objective=bankClean(v.objective);
+  const lesson=topic?'урока по теме '+bankQuote(topic):'урока';
+  const total=sum(v),scope=subject?' (учебный предмет '+bankQuote(subject)+')':'';
+  const intro=pick([
+    `По результатам посещения ${lesson}${scope} итоговая оценка составила ${total} из 20 баллов.`,
+    `Анализ ${lesson}${scope} позволил оценить особенности его методической организации: ${total} из 20 баллов.`,
+    `Методическая организация ${lesson}${scope} проанализирована по десяти критериям и оценена в ${total} из 20 баллов.`
+  ]);
+  let opening=intro;
+  if(objective)opening+=' '+pick(['При анализе учитывалась поставленная учебная цель — ','Наблюдение соотнесено с планируемым результатом урока — ','Ориентиром при анализе служила учебная цель — '],7)+bankQuote(objective)+'.';
+  // Pairs are linked by the relationship between the observed score levels.
+  const clause=i=>pick(bankClauses[i][v.scores[i]],i*7+Math.floor(seed/(i+3)));
+  const paired=(a,b)=>{
+    const left=bankCap(clause(a)),right=clause(b),delta=v.scores[b]-v.scores[a];
+    if(delta<0)return left+'. '+pick(['Вместе с тем ', 'Однако ', 'При этом '],a)+right+'.';
+    if(delta>0)return left+'. '+pick(['В то же время ', 'При этом ', 'Наряду с этим '],a+1)+right+'.';
+    return pick([left+', а '+right+'.',left+'. '+bankCap(right)+'.',left+'. При этом '+right+'.'],b+1);
+  };
+  const learning=bankCap(clause(0))+'. '+paired(1,2)+' '+bankCap(clause(3))+'. '+paired(4,5);
+  const interactions=paired(6,7)+' '+paired(8,9);
+  // State priorities according to the supplied scores and the chosen visit goals.
+  // Do not infer the attainment of the lesson objective from numerical ratings alone.
+  let ending=total>=16?pick(['В целом методическая организация урока по используемой шкале соответствует высокому уровню.','Совокупность оценок свидетельствует о высоком уровне организации посещённого урока.','По итогам наблюдения урок получил высокую оценку по установленным критериям.'],13):total>=10?pick(['В целом по принятой шкале организация урока соответствует среднему уровню; положительные элементы сочетаются с направлениями дальнейшего совершенствования.','Совокупность оценок характеризует организацию урока на среднем уровне.','Полученные оценки определяют средний уровень по используемой шкале и необходимость совершенствования отдельных компонентов урока.'],13):pick(['Полученные оценки указывают на необходимость последовательного совершенствования методической организации посещённого урока.','По совокупности оценок требуется методическая проработка организации учебной деятельности на уроке.','Результаты наблюдения определяют существенные резервы совершенствования организации урока по используемой шкале.'],13);
+  if(ranked.length){
+    const priorities=ranked.filter(i=>v.scores[i]===v.scores[ranked[0]]).slice(0,3);
+    ending+=' '+pick(priorities.length===1?['Первоочередное направление дальнейшей работы — ','Особого внимания при дальнейшем планировании требует следующий аспект: ','В качестве основного резерва совершенствования выделен следующий аспект: ']:['Первоочередные направления дальнейшей работы — ','Особого внимания при дальнейшем планировании требуют ','Приоритетными резервами совершенствования являются '],11)+bankList(priorities.map(i=>bankFocus[i]))+'.';
+  }else if(focus.length){
+    ending+=' '+pick(['С учётом цели посещения целесообразно сохранять и развивать результативные приёмы по следующим направлениям: ','В дальнейшем следует сохранять достигнутый уровень по направлениям, связанным с целью посещения: '],5)+bankList(focus.slice(0,3).map(i=>bankFocus[i]))+'.';
+  }else ending+=' Целесообразно сохранять достигнутый уровень организации и обмениваться результативными приёмами работы.';
+  const observations=[];
+  if(bankClean(v.lessonOutcome))observations.push('В отношении достижения планируемого результата в карте зафиксировано: '+bankQuote(v.lessonOutcome)+'.');
+  // The notes remain verbatim and clearly attributed to the observer, not inferred by the bank.
+  if(bankClean(v.generalNotes))observations.push('Дополнительное наблюдение посетившего урок: '+bankQuote(v.generalNotes)+'.');
+  else {const noted=order.find(i=>bankClean(v.notes?.[i])&&(v.scores[i]<2||focus.includes(i)));if(noted!==undefined)observations.push('По направлению «'+bankFocus[noted]+'» в карте отмечено: '+bankQuote(v.notes[noted])+'.');}
+  if(!bankClean(v.lessonOutcome)&&objective)ending+=' '+pick(['Степень достижения учебной цели следует уточнить по фактическим результатам работы учащихся.','О достижении планируемого результата необходимо судить по выполнению учащимися учебных заданий.','Для вывода о достижении учебной цели важно соотнести её с результатами выполненной учащимися работы.'],17);
+  // Group recommendations by related methodological areas, ordered by severity and goal focus.
+  let recommendations=[];
+  if(ranked.length){
+    const groups=bankGroups.map(g=>({...g,selected:ranked.filter(i=>g.ids.includes(i))})).filter(g=>g.selected.length);
+    groups.sort((a,b)=>ranked.indexOf(a.selected[0])-ranked.indexOf(b.selected[0]));
+    recommendations=groups.map(g=>g.selected.map(i=>D.criteria[i].rec[v.scores[i]]).join(' '));
+  }else{
+    const preserve=focus.length?focus.slice(0,3):pick([[1,8],[3,9],[5,7],[2,4]],15);
+    recommendations=preserve.map(i=>bankMaintain[i]);
+    recommendations.push('Обобщать результативные методические приёмы и делиться опытом их применения с коллегами.');
+  }
+  return {conclusion:[opening,learning,interactions,observations.join(' '),ending].filter(Boolean).join('\n\n'),recommendations:recommendations.map((x,i)=>(i+1)+'. '+x).join('\n')};
 }
 function autoGenerate(force=false){const v=state.draft;if(!complete(v)){if(force)toast("Оцените все десять критериев.");return false}if(v.manualText&&!force){const n=$("#summaryReview");if(n)n.hidden=false;return false;}Object.assign(v,generated(v),{manualText:false});const warning=$("#summaryReview");if(warning)warning.hidden=true;for(const key of ["conclusion","recommendations"]){let el=$(`[data-field="${key}"]`);if(el)el.value=v[key]}return true;}
 function touch(){if(state.readOnly)return;state.dirty=true;clearTimeout(draftTimer);draftTimer=setTimeout(()=>persistDraft().catch(showError),900);const x=$("#draftStatus");if(x)x.textContent="Автосохранение…";draftVersion++}
@@ -222,7 +312,7 @@ case "new":await newCard();break;case "score":if(state.readOnly)return;state.dra
 case "jump":document.getElementById("criterion-"+i)?.scrollIntoView({behavior:"smooth",block:"center"});break;
 case "removeGoal":if(state.readOnly)return;state.draft.goals=state.draft.goals.filter(g=>g.id!==vid);autoGenerate();updateGoals();touch();break;
 case "customGoal":if(state.readOnly)return;{const val=$("#customGoal").value.trim();if(!val)return;state.draft.goals.push({id:id(),text:val,program:"",focus:[],group:"Пользовательские цели"});$("#customGoal").value="";autoGenerate();updateGoals();touch();break}
-case "generate":if(state.readOnly)return;if(state.draft.manualText&&!confirm("Заменить отредактированные вывод и рекомендации формулировками из банка?"))return;if(autoGenerate(true)){touch();toast("Вывод и рекомендации сформированы.")}break;
+case "generate":if(state.readOnly)return;if(state.draft.manualText&&!confirm("Заменить отредактированные вывод и рекомендации новым текстом без ИИ?"))return;if(complete(state.draft))state.draft.bankVariant=((Number(state.draft.bankVariant)||0)+1)%1000000;if(autoGenerate(true)){touch();toast("Связный вывод и рекомендации сформированы.")}break;
 case "ai":refine();break;case "copyAIObservations":{if(!aiModalRequest||aiModalRequest.draft!==state.draft)break;const v=state.draft;const texts=[...(v.notes||[]).map((n,i)=>String(n||'').trim()?D.criteria[i].short+': '+n:''),v.lessonOutcome?'Планируемые результаты: '+v.lessonOutcome:'',v.generalNotes?'Общие наблюдения: '+v.generalNotes:''].filter(Boolean).join('\n');$('#ai-context-observations').value=aiClean(texts,aiLimits.observations);toast('Проверьте и удалите личные сведения перед отправкой.');break;}case "confirmAI":await confirmAI();break;case "save":await saveVisit(b);break;case "draft":if(!state.readOnly){state.dirty=true;await persistDraft();toast("Черновик сохранён")}break;
 case "word":case "pdf":case "print":case "preview":exportCurrent(a);break;case "closeModal":aiModalRequest=null;$("#modal").close();break;
 case "open":openVisit(vid);break;
@@ -238,7 +328,7 @@ case "editAssignment":{const name=state.directories.teachers[i],a=assignment(nam
 case "deleteDir":if(confirm("Удалить вариант из справочника? В сохранённых картах он останется.")){const next=structuredClone(state.directories),old=next[k][i];next[k].splice(i,1);if(k==="teachers")delete next.teacherAssignments[old];if(k==="classes")for(const a of Object.values(next.teacherAssignments))a.classes=a.classes.filter(x=>x!==old);await saveDirectories(next)}break;
 case "editDir":{const next=structuredClone(state.directories),old=next[k][i],val=prompt("Новое название",k==="goals"?old.text:old);if(!val?.trim())return;if(k==="goals"){old.text=val.trim();const p=prompt("Программа наблюдения",old.program||"");if(p!==null)old.program=p.trim()}else {const name=val.trim();if(next[k].some((x,j)=>j!==i&&x===name)){toast("Такая запись уже есть.");return}next[k][i]=name;if(k==="teachers"&&Object.hasOwn(next.teacherAssignments,old)){next.teacherAssignments={[name]:next.teacherAssignments[old],...Object.fromEntries(Object.entries(next.teacherAssignments).filter(([x])=>x!==old))}}if(k==="classes")for(const a of Object.values(next.teacherAssignments))a.classes=a.classes.map(x=>x===old?name:x)}await saveDirectories(next);break}
 }}catch(e){showError(e)}});
-document.addEventListener("input",e=>{const el=e.target;if(el.id==="goalSearch"){state.goalSearch=el.value;$("#goalBody").innerHTML=goalBody();return}if(el.dataset.filter){state.filter[el.dataset.filter]=el.value;refreshResults();return}if(state.page!=="form"||state.readOnly)return;if(el.dataset.field!==undefined){const key=el.dataset.field;state.draft[key]=el.value;if(key==="teacher")updateClassHint();if(["conclusion","recommendations"].includes(key))state.draft.manualText=true;else if(["subject","topic","objective","lessonType","generalNotes","lessonOutcome"].includes(key))autoGenerate();touch()}else if(el.dataset.note!==undefined){state.draft.notes[Number(el.dataset.note)]=el.value;if(state.draft.manualText){const n=$("#summaryReview");if(n)n.hidden=false;}touch()}});
+document.addEventListener("input",e=>{const el=e.target;if(el.id==="goalSearch"){state.goalSearch=el.value;$("#goalBody").innerHTML=goalBody();return}if(el.dataset.filter){state.filter[el.dataset.filter]=el.value;refreshResults();return}if(state.page!=="form"||state.readOnly)return;if(el.dataset.field!==undefined){const key=el.dataset.field;state.draft[key]=el.value;if(key==="teacher")updateClassHint();if(["conclusion","recommendations"].includes(key))state.draft.manualText=true;else if(["subject","topic","objective","lessonType","generalNotes","lessonOutcome"].includes(key))autoGenerate();touch()}else if(el.dataset.note!==undefined){state.draft.notes[Number(el.dataset.note)]=el.value;autoGenerate();touch()}});
 document.addEventListener("change",e=>{const el=e.target;if(state.page!=="form"||state.readOnly)return;if(el.dataset.goal){const g=state.directories.goals.find(x=>x.id===el.dataset.goal);if(el.checked&&g&&!state.draft.goals.some(x=>x.id===g.id))state.draft.goals.push(structuredClone(g));if(!el.checked)state.draft.goals=state.draft.goals.filter(x=>x.id!==el.dataset.goal);autoGenerate();updateGoals();touch()}else if(el.dataset.resource){state.draft.resources=el.checked?[...new Set([...state.draft.resources,el.dataset.resource])]:state.draft.resources.filter(x=>x!==el.dataset.resource);touch()}});
 document.addEventListener("submit",async e=>{if(e.target.id!=="profileForm")return;e.preventDefault();let p=Object.fromEntries(new FormData(e.target));try{if(mode==="demo")putLocal("profile",p);else await api.saveProfile(user.uid,p);state.profile=p;if(state.draft&&!state.dirty&&!state.editId)Object.assign(state.draft,{visitor:p.name,position:p.position,institution:p.institution});$("#profileName").textContent=p.name;toast("Профиль сохранён")}catch(e){showError(e)}});
 window.addEventListener("beforeunload",()=>{if(mode==="demo"&&state.dirty&&!state.readOnly){try{putLocal("draft",{draft:state.draft,editId:state.editId})}catch{}}});
