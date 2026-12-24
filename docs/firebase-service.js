@@ -30,7 +30,7 @@ export async function connectFirebase(config) {
       const url=new URL(endpoint);
       if(url.protocol!=="https:"||!url.hostname.endsWith(".workers.dev")||url.username||url.password||url.search||url.hash)throw Error("Некорректный адрес сервиса ИИ.");
       const token=await current.getIdToken();
-      const r=await fetch(url.origin+"/refine",{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({token,scores:payload.scores,goalTypes:payload.goalTypes}),redirect:"error",signal:AbortSignal.timeout(70000)});
+      const r=await fetch(url.origin+"/refine",{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({token,scores:payload.scores,goalTypes:payload.goalTypes,context:payload.context,variant:payload.variant}),redirect:"error",signal:AbortSignal.timeout(70000)});
       const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof data.error==="string"?data.error:"ИИ временно недоступен.");return data;
     }
   };
