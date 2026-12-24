@@ -25,10 +25,49 @@ service cloud.firestore {
         && d.recommendations is string && d.recommendations.size() > 0 && d.recommendations.size() <= 30000
         && d.createdAt is string && d.updatedAt is string;
     }
-    // Membership is granted only in the Firebase console or Admin SDK.
+    // The manager role can only be assigned in the Firebase console / Admin SDK.
+    function manager() {
+      return admin()
+        && exists(/databases/$(database)/documents/accessManagers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/accessManagers/$(request.auth.uid)).data.active == true;
+    }
+    function manageable(uid) {
+      return manager() && request.auth.uid != uid
+        && !exists(/databases/$(database)/documents/accessManagers/$(uid));
+    }
+    match /accessManagers/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || manager());
+      allow list: if manager();
+      allow create, update, delete: if false;
+    }
     match /admins/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
-      allow list, create, update, delete: if false;
+      allow get: if request.auth != null && (request.auth.uid == uid || manager());
+      allow list: if manager();
+      allow create: if manageable(uid)
+        && exists(/databases/$(database)/documents/accessRequests/$(uid))
+        && request.resource.data.keys().hasOnly(['active'])
+        && request.resource.data.active == true;
+      allow update: if manageable(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active is bool;
+      allow delete: if false;
+    }
+    match /accessRequests/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || manager());
+      allow list: if manager();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.auth.token.email is string
+        && request.resource.data.keys().hasOnly(['email','createdAt','status'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.email.size() <= 320
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.status == 'pending';
+      allow update: if manageable(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt','reviewedBy'])
+        && request.resource.data.status in ['approved','rejected','revoked']
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedBy == request.auth.uid;
+      allow delete: if false;
     }
     match /visits/{id} {
       allow read: if admin();
